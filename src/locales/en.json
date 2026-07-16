@@ -54,6 +54,7 @@
     "loadError": "Could not load this file from disk. The file may be missing, locked, or you may lack permission. Details: {{details}}",
     "markdownEditor": "Markdown editor: {{path}}",
     "selectFile": "Select a Markdown file from the sidebar to edit.",
+    "unsupportedFileType": "This file type cannot be previewed in the editor.",
     "openFolderFirst": "Open a folder to list Markdown files and start editing.",
     "viewRawSource": "Source",
     "viewRawSourceTitle": "View raw Markdown on disk (including front matter), without rendering",

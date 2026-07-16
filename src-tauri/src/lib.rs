@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 mod ai_conversations;
 mod challenge_feedback;
@@ -445,6 +445,11 @@ async fn open_workspace(
     };
     *guard = Some(canonical_root.clone());
     drop(guard);
+
+    // Allow the asset protocol to serve files from the workspace directory
+    if let Err(e) = app_handle.asset_protocol_scope().allow_directory(&canonical_root, true) {
+        eprintln!("[workspace] failed to add asset protocol scope: {e}");
+    }
 
     // 加载工作区下的自定义 Skills（setup 阶段 workspace root 尚未设置，必须放到此处）
     {

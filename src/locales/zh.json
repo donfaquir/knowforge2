@@ -54,6 +54,7 @@
     "loadError": "无法从磁盘加载此文件。文件可能不存在、被占用或权限不足。详情：{{details}}",
     "markdownEditor": "Markdown 编辑器：{{path}}",
     "selectFile": "从侧栏选择一个 Markdown 文件开始编辑。",
+    "unsupportedFileType": "该文件类型无法在编辑器中预览。",
     "openFolderFirst": "请先打开文件夹以列出 Markdown 文件并开始编辑。",
     "viewRawSource": "原文",
     "viewRawSourceTitle": "查看磁盘上的原始 Markdown 文本（含 frontmatter），不渲染",

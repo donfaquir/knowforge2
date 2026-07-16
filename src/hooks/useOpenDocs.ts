@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import i18n from "../i18n";
 import { mergeEditorMarkdownWithStoredFrontmatter } from "../utils/kfPrivateFrontmatterEdit";
@@ -49,9 +49,23 @@ async function waitWhilePathPersistInFlight(
   }
 }
 
+export type FileKind = "markdown" | "image" | "pdf" | "other";
+
+/** Determine file kind from relative path extension */
+export function fileKindFromRelPath(relPath: string): FileKind {
+  const ext = relPath.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "md" || ext === "markdown") return "markdown";
+  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp", "ico", "tiff", "tif"].includes(ext)) return "image";
+  if (ext === "pdf") return "pdf";
+  return "other";
+}
+
 export type DocState = {
+  kind: FileKind;
   content: string;
   savedContent: string;
+  /** Asset protocol URL for non-markdown files (images, PDFs) */
+  assetUrl?: string;
   loadError: string | null;
   loading: boolean;
 };
@@ -70,6 +84,7 @@ type MarkdownFileSignature = {
 
 /** 相对上次保存快照是否有未落盘的实质编辑（AST 语义比较，兼容列表/HTML 等往返差异） */
 function docIsDirty(doc: DocState): boolean {
+  if (doc.kind !== "markdown") return false;
   return !markdownEquivalentForDirty(doc.content, doc.savedContent);
 }
 
@@ -80,8 +95,8 @@ function sameMarkdownFileSignature(
   return !!a && !!b && a.sizeBytes === b.sizeBytes && a.modifiedNs === b.modifiedNs;
 }
 
-function emptyDoc(): DocState {
-  return { content: "", savedContent: "", loadError: null, loading: true };
+function emptyDoc(kind: FileKind = "markdown"): DocState {
+  return { kind, content: "", savedContent: "", loadError: null, loading: true };
 }
 
 export function useOpenDocs(workspaceReady: boolean) {
@@ -112,6 +127,8 @@ export function useOpenDocs(workspaceReady: boolean) {
   tabPathsRef.current = tabPaths;
   /** 供 handleMarkdownChange 在 persist 定义前触发防抖保存 */
   const scheduleAutoSaveRef = useRef<(relPath: string, editedContent: string) => void>(() => {});
+  /** Workspace root absolute path; set externally via setRootPath after workspace loads */
+  const rootPathRef = useRef<string | null>(null);
 
   /** 当前活动文档的保存状态反馈（手动 / 自动 共用） */
   const [saveFeedback, setSaveFeedback] = useState<
@@ -236,9 +253,36 @@ export function useOpenDocs(workspaceReady: boolean) {
       return docByPathRef.current[relPath]?.content ?? null;
     }
 
+    const kind = fileKindFromRelPath(relPath);
+
     setTabPaths((paths) => (paths.includes(relPath) ? paths : [...paths, relPath]));
-    setDocByPath((prev) => ({ ...prev, [relPath]: emptyDoc() }));
+    setDocByPath((prev) => ({ ...prev, [relPath]: emptyDoc(kind) }));
     setActivePath(relPath);
+
+    // Non-markdown files: use Tauri asset protocol for preview
+    if (kind !== "markdown") {
+      const root = rootPathRef.current;
+      if (root) {
+        const sep = root.endsWith("/") ? "" : "/";
+        const assetUrl = convertFileSrc(`${root}${sep}${relPath}`);
+        setDocByPath((prev) => {
+          if (!prev[relPath]) return prev;
+          return {
+            ...prev,
+            [relPath]: { kind, content: "", savedContent: "", assetUrl, loadError: null, loading: false },
+          };
+        });
+      } else {
+        setDocByPath((prev) => {
+          if (!prev[relPath]) return prev;
+          return {
+            ...prev,
+            [relPath]: { kind, content: "", savedContent: "", loadError: "workspace root unavailable", loading: false },
+          };
+        });
+      }
+      return null;
+    }
 
     const loadTrace = startPerfTrace("markdown.open.read_file", { relPath });
     try {
@@ -255,6 +299,7 @@ export function useOpenDocs(workspaceReady: boolean) {
         return {
           ...prev,
           [relPath]: {
+            kind: "markdown",
             content: text,
             savedContent: text,
             loadError: null,
@@ -272,6 +317,7 @@ export function useOpenDocs(workspaceReady: boolean) {
         return {
           ...prev,
           [relPath]: {
+            kind: "markdown",
             content: "",
             savedContent: "",
             loadError: e instanceof Error ? e.message : String(e),
@@ -1101,6 +1147,11 @@ export function useOpenDocs(workspaceReady: boolean) {
     [clearAutoSaveTimer],
   );
 
+  /** Update the workspace root path reference (call after workspace is loaded) */
+  const setRootPath = useCallback((path: string | null) => {
+    rootPathRef.current = path;
+  }, []);
+
   return {
     activeDoc,
     activePath,
@@ -1133,6 +1184,7 @@ export function useOpenDocs(workspaceReady: boolean) {
     saving,
     sessionsByPath,
     setActivePath,
+    setRootPath,
     setSaveError,
     tabPaths,
     isDirty,

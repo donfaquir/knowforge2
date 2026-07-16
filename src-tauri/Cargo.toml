@@ -18,7 +18,7 @@ tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
 # 与前端 @tauri-apps/api 保持同一 minor（Tauri CLI 会校验），勿只写 major=2 导致与 npm 漂移
-tauri = { version = "2.11", features = ["macos-private-api"] }
+tauri = { version = "2.11", features = ["macos-private-api", "protocol-asset"] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2.5"
