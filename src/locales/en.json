@@ -636,7 +636,11 @@
     "searchTavilyHelp": "Get a free API key from tavily.com. Requires international network access.",
     "searchAliyunEndpoint": "OpenSearch endpoint URL",
     "searchAliyunApiKey": "OpenSearch API Key",
-    "searchAliyunHelp": "Get API key from Alibaba Cloud AI Search Platform console (opensearch.console.aliyun.com)."
+    "searchAliyunHelp": "Get API key from Alibaba Cloud AI Search Platform console (opensearch.console.aliyun.com).",
+    "editorSection": "Editor",
+    "attachmentsFolder": "Attachments folder",
+    "attachmentsFolderHint": "Workspace-relative folder for image attachments pasted into documents. Changes take effect for new images.",
+    "saved": "Saved"
   },
   "memory": {
     "proposalsTitle": "Memory update suggestions",

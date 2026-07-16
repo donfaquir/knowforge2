@@ -117,6 +117,57 @@ fn apply_semantic_patch(cfg: &mut SemanticConfig, patch: SemanticConfigPatch) {
         cfg.search_weight = w;
     }
 }
+
+// --- 编辑器配置（附件目录等）---
+
+fn default_attachments_folder() -> String {
+    "attachments".to_string()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorConfig {
+    /// Workspace-root-relative folder for image attachments (default: "attachments")
+    #[serde(default = "default_attachments_folder")]
+    pub attachments_folder: String,
+}
+
+impl Default for EditorConfig {
+    fn default() -> Self {
+        Self {
+            attachments_folder: default_attachments_folder(),
+        }
+    }
+}
+
+fn load_merged_editor(v: &Value) -> EditorConfig {
+    v.get("editor")
+        .cloned()
+        .and_then(|s| serde_json::from_value(s).ok())
+        .unwrap_or_default()
+}
+
+pub fn load_editor_config(root: &Path) -> Result<EditorConfig, String> {
+    let path = config_path(root);
+    let v = read_root_value(&path)?;
+    Ok(load_merged_editor(&v))
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorConfigPatch {
+    pub attachments_folder: Option<String>,
+}
+
+fn apply_editor_patch(cfg: &mut EditorConfig, patch: EditorConfigPatch) {
+    if let Some(f) = patch.attachments_folder {
+        let t = f.trim().to_string();
+        if !t.is_empty() {
+            cfg.attachments_folder = t;
+        }
+    }
+}
+
 const KNOWFORGE_DIR: &str = ".knowforge";
 const CONFIG_FILE: &str = "config.json";
 
@@ -663,6 +714,7 @@ pub struct VaultConfigPatch {
     pub cognitive: Option<CognitiveConfigPatch>,
     pub semantic: Option<SemanticConfigPatch>,
     pub search: Option<SearchConfigPatch>,
+    pub editor: Option<EditorConfigPatch>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -756,6 +808,7 @@ pub struct VaultConfigForUi {
     pub cognitive: CognitiveConfigForUi,
     pub semantic: SemanticConfig,
     pub search: SearchConfig,
+    pub editor: EditorConfig,
 }
 
 #[derive(Debug, Serialize)]
@@ -1380,12 +1433,14 @@ pub fn load_for_ui(root: &Path) -> Result<VaultConfigForUi, String> {
     let cognitive = load_merged_cognitive(&v);
     let semantic = load_merged_semantic(&v);
     let search = load_merged_search(&v);
+    let editor = load_merged_editor(&v);
     Ok(VaultConfigForUi {
         schema_version,
         ai: to_ai_for_ui(ai),
         cognitive: to_cognitive_for_ui(cognitive),
         semantic,
         search,
+        editor,
     })
 }
 
@@ -1433,7 +1488,7 @@ pub fn bump_passive_highlight_inaccuracy(root: &Path, kind: &str) -> Result<(), 
 
 /// 合并补丁后原子写回；`ai` 与 `cognitive` 均为 `None` 时不写盘
 pub fn save_patch(root: &Path, patch: VaultConfigPatch) -> Result<(), String> {
-    if patch.ai.is_none() && patch.cognitive.is_none() && patch.semantic.is_none() && patch.search.is_none() {
+    if patch.ai.is_none() && patch.cognitive.is_none() && patch.semantic.is_none() && patch.search.is_none() && patch.editor.is_none() {
         return Ok(());
     }
 
@@ -1472,6 +1527,13 @@ pub fn save_patch(root: &Path, patch: VaultConfigPatch) -> Result<(), String> {
         apply_search_patch(&mut merged, search_patch);
         v["search"] =
             serde_json::to_value(&merged).map_err(|e| format!("failed to serialize search: {e}"))?;
+    }
+
+    if let Some(editor_patch) = patch.editor {
+        let mut merged = load_merged_editor(&v);
+        apply_editor_patch(&mut merged, editor_patch);
+        v["editor"] =
+            serde_json::to_value(&merged).map_err(|e| format!("failed to serialize editor: {e}"))?;
     }
 
     let schema_out = read_schema_version(&v).max(CURRENT_SCHEMA_VERSION);

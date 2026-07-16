@@ -131,6 +131,59 @@ mod tree_node_tests {
     }
 }
 
+#[cfg(test)]
+mod relative_path_tests {
+    use super::relative_path_between;
+
+    #[test]
+    fn doc_at_root() {
+        // doc: "my-doc.md" → dir: ""
+        // target: "attachments/img.png"
+        assert_eq!(
+            relative_path_between("", "attachments/img.png"),
+            "attachments/img.png"
+        );
+    }
+
+    #[test]
+    fn doc_one_level_deep() {
+        // doc: "notes/my-doc.md" → dir: "notes"
+        // target: "attachments/img.png"
+        assert_eq!(
+            relative_path_between("notes", "attachments/img.png"),
+            "../attachments/img.png"
+        );
+    }
+
+    #[test]
+    fn doc_two_levels_deep() {
+        // doc: "notes/sub/my-doc.md" → dir: "notes/sub"
+        // target: "attachments/img.png"
+        assert_eq!(
+            relative_path_between("notes/sub", "attachments/img.png"),
+            "../../attachments/img.png"
+        );
+    }
+
+    #[test]
+    fn doc_and_target_share_prefix() {
+        // doc: "notes/my-doc.md" → dir: "notes"
+        // target: "notes/attachments/img.png"
+        assert_eq!(
+            relative_path_between("notes", "notes/attachments/img.png"),
+            "attachments/img.png"
+        );
+    }
+
+    #[test]
+    fn doc_at_root_target_at_root() {
+        assert_eq!(
+            relative_path_between("", "img.png"),
+            "img.png"
+        );
+    }
+}
+
 pub(crate) fn join_under_root(canonical_root: &Path, rel_path: &str) -> Result<PathBuf, String> {
     rel_path_components_ok(rel_path)?;
     let mut out = canonical_root.to_path_buf();
@@ -654,6 +707,174 @@ async fn write_markdown_file(
         let _ = app_handle.emit("thought-maturity-changed", p);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Image asset persistence: save pasted/dropped images to <doc>.assets/<hash>.<ext>
+// ---------------------------------------------------------------------------
+
+/// Determine the MIME type and file extension from raw image bytes (magic-number detection).
+fn detect_image_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
+    if data.starts_with(b"\x89PNG") {
+        Some(("image/png", "png"))
+    } else if data.starts_with(b"\xFF\xD8\xFF") {
+        Some(("image/jpeg", "jpg"))
+    } else if data.starts_with(b"GIF8") {
+        Some(("image/gif", "gif"))
+    } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        Some(("image/webp", "webp"))
+    } else if data.starts_with(b"<svg") || data.starts_with(b"<?xml") {
+        Some(("image/svg+xml", "svg"))
+    } else {
+        None
+    }
+}
+
+/// Compute a relative path from `from_dir` to `to_path` (both workspace-root-relative, `/`-separated).
+/// Example: from_dir="notes/sub", to_path="attachments/img.png" → "../../attachments/img.png"
+fn relative_path_between(from_dir: &str, to_path: &str) -> String {
+    let from_parts: Vec<&str> = from_dir.split('/').filter(|s| !s.is_empty()).collect();
+    let to_parts: Vec<&str> = to_path.split('/').filter(|s| !s.is_empty()).collect();
+
+    // Find common prefix length
+    let common = from_parts
+        .iter()
+        .zip(to_parts.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+
+    let ups = from_parts.len() - common;
+    let mut result = String::new();
+    for _ in 0..ups {
+        result.push_str("../");
+    }
+    let remaining: Vec<&str> = to_parts[common..].to_vec();
+    result.push_str(&remaining.join("/"));
+    if result.is_empty() {
+        ".".to_string()
+    } else {
+        result
+    }
+}
+
+/// Save image bytes to the configurable attachments folder.
+///
+/// Storage layout (default `attachments_folder = "attachments"`):
+///   workspace/attachments/a3f2c8d1e9b04f72.png
+///
+/// Returns a **path relative to the document** for use in Markdown,
+/// e.g. `../attachments/a3f2c8d1e9b04f72.png` (compatible with other editors).
+#[tauri::command]
+async fn save_image_asset(
+    doc_rel_path: String,
+    image_data: Vec<u8>,
+    state: tauri::State<'_, WorkspaceState>,
+) -> Result<String, String> {
+    let canonical_root = lock_workspace_root(&state)?;
+    let doc_rel_path = doc_rel_path.trim().to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        if image_data.is_empty() {
+            return Err("empty image data".to_string());
+        }
+        let (_, ext) = detect_image_type(&image_data)
+            .ok_or_else(|| "unsupported image format".to_string())?;
+
+        // Read attachments folder from vault config
+        let editor_cfg = vault_config::load_editor_config(&canonical_root).unwrap_or_default();
+        let attachments_folder = editor_cfg.attachments_folder;
+
+        // Compute content hash for deduplication and stable naming
+        let hash = hex::encode(&Sha256::digest(&image_data)[..8]); // 16 hex chars
+        let asset_file_name = format!("{}.{}", hash, ext);
+        let asset_root_rel = format!("{}/{}", attachments_folder, asset_file_name);
+
+        // Validate final path stays within workspace
+        let attach_dir_abs = join_under_root(&canonical_root, &attachments_folder)?;
+        let asset_abs = attach_dir_abs.join(&asset_file_name);
+        if !asset_abs.starts_with(&canonical_root) {
+            return Err("path escapes workspace root".to_string());
+        }
+
+        // Create attachments directory if needed
+        fs::create_dir_all(&attach_dir_abs)
+            .map_err(|e| format!("failed to create attachments directory: {e}"))?;
+
+        // Write file (skip if identical content already exists)
+        if !asset_abs.exists() {
+            fs::write(&asset_abs, &image_data)
+                .map_err(|e| format!("failed to write image asset: {e}"))?;
+        }
+
+        // Return path relative to the document (for Markdown portability)
+        let doc_dir = Path::new(&doc_rel_path)
+            .parent()
+            .map(|p| p.to_str().unwrap_or(""))
+            .unwrap_or("");
+        Ok(relative_path_between(doc_dir, &asset_root_rel))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Read an image asset from the workspace and return it as a `data:` URL.
+///
+/// `asset_path` is the path stored in Markdown (relative to the document).
+/// `doc_rel_path` is the document's workspace-root-relative path, used to resolve the image.
+#[tauri::command]
+async fn read_image_asset(
+    asset_path: String,
+    doc_rel_path: String,
+    state: tauri::State<'_, WorkspaceState>,
+) -> Result<String, String> {
+    let canonical_root = lock_workspace_root(&state)?;
+    let asset_path = asset_path.trim().to_string();
+    let doc_rel_path = doc_rel_path.trim().to_string();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        // Resolve asset_path (relative to document) into workspace-root-relative
+        let doc_dir = Path::new(&doc_rel_path)
+            .parent()
+            .unwrap_or(Path::new(""));
+        let resolved = doc_dir.join(&asset_path);
+
+        // Normalize the path (resolve ../), then validate it stays under root
+        let mut parts: Vec<&str> = Vec::new();
+        for component in resolved.components() {
+            match component {
+                std::path::Component::ParentDir => { parts.pop(); }
+                std::path::Component::Normal(s) => {
+                    if let Some(s) = s.to_str() {
+                        parts.push(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let normalized_rel = parts.join("/");
+        if normalized_rel.is_empty() {
+            return Err("invalid asset path".to_string());
+        }
+
+        let joined = join_under_root(&canonical_root, &normalized_rel)?;
+        // Canonicalize to resolve symlinks, then check it's still under root
+        let canonical_file =
+            fs::canonicalize(&joined).map_err(|e| sanitize_io_error(e, "resolving asset path"))?;
+        if !canonical_file.starts_with(&canonical_root) {
+            return Err("path escapes workspace root".to_string());
+        }
+
+        let data = fs::read(&canonical_file)
+            .map_err(|e| sanitize_io_error(e, "reading image asset"))?;
+        let (mime, _) = detect_image_type(&data)
+            .unwrap_or(("application/octet-stream", "bin"));
+
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
+        Ok(format!("data:{};base64,{}", mime, b64))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 在 `parent_rel` 下创建单层文件夹；`parent_rel` 为空表示工作区根
@@ -2161,6 +2382,8 @@ pub fn run() {
             read_markdown_file,
             get_markdown_file_signature,
             write_markdown_file,
+            save_image_asset,
+            read_image_asset,
             move_workspace_entry,
             delete_markdown_file,
             sync_open_markdown_watchers,

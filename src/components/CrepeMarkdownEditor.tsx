@@ -6,6 +6,8 @@ import remarkBreaks from "remark-breaks";
 import type { EditorView } from "@milkdown/prose/view";
 import { TextSelection } from "@milkdown/prose/state";
 import { editorViewCtx } from "@milkdown/kit/core";
+import { uploadConfig } from "@milkdown/kit/plugin/upload";
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { mermaidPreviewPlugin } from "./mermaidPreviewPlugin";
 import { configureRemarkStringifyPreserveWikilink } from "./remarkStringifyPreserveWikilink";
@@ -193,6 +195,35 @@ function CrepeInner({
           [CrepeFeature.Latex]: false,
         },
         featureConfigs: {
+          [CrepeFeature.ImageBlock]: {
+            onUpload: async (file: File): Promise<string> => {
+              const buffer = await file.arrayBuffer();
+              const imageData = Array.from(new Uint8Array(buffer));
+              const assetRelPath = await invoke<string>("save_image_asset", {
+                docRelPath: docKeyRef.current,
+                imageData,
+              });
+              return assetRelPath;
+            },
+            proxyDomURL: (src: string): string | Promise<string> => {
+              // Already displayable URLs: pass through
+              if (
+                !src ||
+                src.startsWith("data:") ||
+                src.startsWith("blob:") ||
+                src.startsWith("http://") ||
+                src.startsWith("https://") ||
+                src.startsWith("asset:")
+              ) {
+                return src;
+              }
+              // Relative path (from document) → resolve and read via Tauri
+              return invoke<string>("read_image_asset", {
+                assetPath: src,
+                docRelPath: docKeyRef.current,
+              });
+            },
+          },
           [CrepeFeature.Toolbar]: {
             buildToolbar: (builder: { addGroup: (key: string, label: string) => { addItem: (key: string, item: { icon: string; active: (ctx: unknown) => boolean; onRun?: (ctx: unknown) => void }) => unknown } }) => {
               builder.addGroup("thought", "Thought").addItem("save-thought", {
@@ -215,6 +246,13 @@ function CrepeInner({
         },
       });
       crepe.editor.config(configureRemarkStringifyPreserveWikilink);
+      // Enable image paste even when clipboard contains text/html alongside files
+      crepe.editor.config((ctx) => {
+        ctx.update(uploadConfig.key, (prev) => ({
+          ...prev,
+          enableHtmlFileUploader: true,
+        }));
+      });
       crepe.editor.use(orderedListFixPlugin); // FIX: 拦截 readDOMChange 误插入序号文字
       crepe.editor.use(remarkBreaks$);
       crepe.editor.use(editorDocAutosaveBridgePlugin);

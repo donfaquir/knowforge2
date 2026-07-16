@@ -63,6 +63,12 @@ export type SearchConfigForUi = {
   aliyunOpensearch?: { endpoint: string; apiKey: string };
 };
 
+// --- Editor config ---
+
+export type EditorConfigForUi = {
+  attachmentsFolder: string;
+};
+
 // --- Top-level config (read) ---
 
 export type VaultConfigForUi = {
@@ -71,6 +77,7 @@ export type VaultConfigForUi = {
   cognitive: CognitiveConfigForUi;
   semantic?: SemanticConfigForUi;
   search?: SearchConfigForUi;
+  editor?: EditorConfigForUi;
 };
 
 // --- Save payloads (write) ---
@@ -119,11 +126,16 @@ export type SearchConfigSavePatch = {
   aliyunOpensearch?: { endpoint: string; apiKey: string } | null;
 };
 
+export type EditorConfigSavePatch = {
+  attachmentsFolder?: string;
+};
+
 export type VaultConfigSavePatch = {
   ai?: AiConfigSavePatch;
   cognitive?: CognitiveConfigSavePatch;
   semantic?: SemanticConfigSavePatch;
   search?: SearchConfigSavePatch;
+  editor?: EditorConfigSavePatch;
 };
 
 // --- Helpers ---
