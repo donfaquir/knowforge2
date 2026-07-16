@@ -18,6 +18,8 @@ type Props = {
   aiPanel: ReactNode;
   linkRecPanel: ReactNode;
   onAfterSelectAiTab?: () => void;
+  /** When true, the panel is kept mounted but visually hidden (preserves streaming state). */
+  hidden?: boolean;
 };
 
 export function RightPanelShell({
@@ -31,6 +33,7 @@ export function RightPanelShell({
   aiPanel,
   linkRecPanel,
   onAfterSelectAiTab,
+  hidden,
 }: Props) {
   const { t } = useTranslation();
   const exclude = tauriDragExclude
@@ -38,7 +41,7 @@ export function RightPanelShell({
     : {};
 
   return (
-    <div className="right-panel-shell">
+    <div className="right-panel-shell" style={hidden ? { display: "none" } : undefined}>
       <div
         className="right-panel-shell__top-bar"
         role="toolbar"
