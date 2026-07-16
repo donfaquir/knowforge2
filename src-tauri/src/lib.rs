@@ -81,6 +81,8 @@ pub(crate) struct WorkspaceState {
     last_self_write: Arc<Mutex<Option<(String, Instant)>>>,
     /// 每个已打开 Tab 对应一个 debounced 文件监听（非活动标签也能感知外部修改）
     markdown_watchers: Mutex<HashMap<String, Debouncer<RecommendedWatcher>>>,
+    /// Recursive directory watcher on the workspace root for tree refresh on external changes
+    directory_watcher: Mutex<Option<Debouncer<RecommendedWatcher>>>,
 }
 
 impl Default for WorkspaceState {
@@ -89,6 +91,7 @@ impl Default for WorkspaceState {
             root: Mutex::new(None),
             last_self_write: Arc::new(Mutex::new(None)),
             markdown_watchers: Mutex::new(HashMap::new()),
+            directory_watcher: Mutex::new(None),
         }
     }
 }

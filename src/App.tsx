@@ -383,6 +383,34 @@ function App() {
     // 故意为空：订阅生命周期与挂载一致；处理器经 externalDiskHandlerRef 保持最新
   }, []);
 
+  // Directory-level watcher: refresh file tree when external tools create/delete files
+  useEffect(() => {
+    if (!isTauri()) {
+      return;
+    }
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen("workspace-tree-changed", () => {
+      if (treeRefreshDebounceRef.current != null) {
+        window.clearTimeout(treeRefreshDebounceRef.current);
+      }
+      treeRefreshDebounceRef.current = window.setTimeout(() => {
+        treeRefreshDebounceRef.current = null;
+        void refreshTreeRef.current();
+      }, 400);
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   const activeMarkdownBodyForEditor = useMemo(
     () =>
       docState.activeSession?.content != null

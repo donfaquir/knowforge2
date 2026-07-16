@@ -1,8 +1,13 @@
+use notify_debouncer_mini::{
+    new_debouncer,
+    notify::RecursiveMode,
+    DebounceEventResult,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     is_markdown_path, lock_workspace_root, sanitize_io_error, TreeNode, WorkspaceState,
@@ -189,6 +194,13 @@ pub(crate) async fn open_workspace(
             };
             w.clear();
         }
+        {
+            let mut dw = match state.directory_watcher.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            *dw = None; // drop previous directory watcher
+        }
         let mut guard = match state.root.lock() {
             Ok(g) => g,
             Err(poisoned) => {
@@ -334,6 +346,45 @@ pub(crate) async fn open_workspace(
                 check_and_send_cognitive_push(&push_root, &push_app).await;
             }
         });
+    }
+
+    // Recursive directory watcher: detect external file creation/deletion/rename
+    // so the sidebar tree updates automatically (like Obsidian).
+    {
+        let watch_root = canonical_root.clone();
+        let app_for_watcher = app_handle.clone();
+        match new_debouncer(Duration::from_millis(500), move |res: DebounceEventResult| {
+            let Ok(events) = res else { return; };
+            let knowforge_dir = watch_root.join(".knowforge");
+            let git_dir = watch_root.join(".git");
+            let has_relevant = events.iter().any(|e| {
+                let p = &e.path;
+                !p.starts_with(&knowforge_dir)
+                    && !p.starts_with(&git_dir)
+                    && !p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with('.'))
+                        .unwrap_or(false)
+            });
+            if has_relevant {
+                let _ = app_for_watcher.emit("workspace-tree-changed", ());
+            }
+        }) {
+            Ok(mut debouncer) => {
+                if let Err(e) = debouncer.watcher().watch(&canonical_root, RecursiveMode::Recursive) {
+                    eprintln!("[workspace] failed to start directory watcher: {e}");
+                } else {
+                    let mut dw = match state.directory_watcher.lock() {
+                        Ok(g) => g,
+                        Err(poisoned) => poisoned.into_inner(),
+                    };
+                    *dw = Some(debouncer);
+                }
+            }
+            Err(e) => {
+                eprintln!("[workspace] failed to create directory watcher: {e}");
+            }
+        }
     }
 
     Ok(nodes)
