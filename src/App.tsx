@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { openPath } from "@tauri-apps/plugin-opener";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import {
@@ -58,6 +59,12 @@ import "./App.css";
 const LAST_SESSION_KEY = "knowforge:lastSession";
 
 
+
+/** Check if a file path has a markdown extension */
+function isMarkdownFile(relPath: string): boolean {
+  const ext = relPath.split(".").pop()?.toLowerCase() ?? "";
+  return ext === "md" || ext === "markdown";
+}
 
 /** 与 src-tauri 中 rel_path_components_ok 规则一致，禁止空段、.、.. */
 function isValidStoredRelPath(relPath: string): boolean {
@@ -829,11 +836,17 @@ function App() {
                   tauriRuntime ? (tauriDragExcludeProps as ButtonHTMLAttributes<HTMLButtonElement>) : undefined
                 }
                 onSelectFile={(p) => {
-                  void changeView("files").then((ok) => {
-                    if (!ok) return;
-                    setPreferredNewMarkdownDir(parentDirOfRelPath(p));
-                    void docState.openOrFocusTab(p);
-                  });
+                  if (isMarkdownFile(p)) {
+                    void changeView("files").then((ok) => {
+                      if (!ok) return;
+                      setPreferredNewMarkdownDir(parentDirOfRelPath(p));
+                      void docState.openOrFocusTab(p);
+                    });
+                  } else if (rootPath) {
+                    // Non-markdown files (images, PDFs, etc.) open with system default app
+                    const sep = rootPath.endsWith("/") ? "" : "/";
+                    void openPath(`${rootPath}${sep}${p}`);
+                  }
                 }}
                 fileOps={fileTreeFileOps}
                 newMarkdownAction={

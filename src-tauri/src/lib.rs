@@ -101,6 +101,29 @@ pub(crate) fn is_markdown_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Files visible in the workspace file tree: markdown, images, PDFs, and other common document types.
+fn is_tree_visible_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| {
+            let e = e.to_ascii_lowercase();
+            matches!(
+                e.as_str(),
+                // Markdown
+                "md" | "markdown"
+                // Images
+                | "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "ico" | "tiff" | "tif"
+                // PDF
+                | "pdf"
+                // Other documents
+                | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "csv" | "txt" | "rtf"
+                // Audio / Video
+                | "mp3" | "mp4" | "wav" | "ogg" | "webm" | "mov"
+            )
+        })
+        .unwrap_or(false)
+}
+
 fn rel_path_components_ok(rel_path: &str) -> Result<(), String> {
     if rel_path.is_empty() {
         return Err("empty relative path".to_string());
@@ -240,8 +263,12 @@ fn build_md_tree(canonical_root: &Path, dir: &Path) -> Result<Vec<TreeNode>, Str
                 children: Some(children),
                 kf_private: None,
             });
-        } else if meta.is_file() && is_markdown_path(&path) {
-            let kf_private = Some(note_privacy::peek_kf_private_from_md_file(&path));
+        } else if meta.is_file() && is_tree_visible_file(&path) {
+            let kf_private = if is_markdown_path(&path) {
+                Some(note_privacy::peek_kf_private_from_md_file(&path))
+            } else {
+                None
+            };
             nodes.push(TreeNode {
                 name,
                 rel_path: rel_str,
