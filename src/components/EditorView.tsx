@@ -2,7 +2,9 @@ import { lazy, Suspense, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { EditorFindBar } from "./EditorFindBar";
 import { EditorWritingCoachHost, type EditorWritingCoachHostHandle } from "./EditorWritingCoachHost";
+import { ImagePreview } from "./ImagePreview";
 import { KfPrivateLockIcon } from "./KfPrivateLockIcon";
+import { PdfPreview } from "./PdfPreview";
 import { MARKDOWN_TAB_PANEL_ID, editorTabDomId } from "./EditorTabBar";
 import { KF_PRIVATE_LOCK_ICON_DOC_BAR_PX } from "../constants/kfPrivateUi";
 import type { CrepeMarkdownEditorApi } from "./CrepeMarkdownEditor";
@@ -127,7 +129,31 @@ export function EditorView(props: EditorViewProps) {
             {!loadingDoc && loadError && (
               <p className="main__placeholder">{t("main.loadError", { details: loadError })}</p>
             )}
-            {!loadingDoc && !loadError && current && (
+            {!loadingDoc && !loadError && current && current.kind !== "markdown" && (
+              <>
+                <div className="main__doc-bar" aria-live="polite" aria-atomic="true" {...tauriWindowDragProps}>
+                  <span className="main__doc-bar__path" dir="ltr" title={docState.activePath}>
+                    {docState.activePath}
+                  </span>
+                </div>
+                {current.kind === "image" && current.assetUrl && (
+                  <ImagePreview
+                    src={current.assetUrl}
+                    fileName={docState.activePath!.split("/").pop() ?? docState.activePath!}
+                  />
+                )}
+                {current.kind === "pdf" && current.assetUrl && (
+                  <PdfPreview
+                    src={current.assetUrl}
+                    fileName={docState.activePath!.split("/").pop() ?? docState.activePath!}
+                  />
+                )}
+                {current.kind === "other" && (
+                  <p className="main__placeholder">{t("main.unsupportedFileType")}</p>
+                )}
+              </>
+            )}
+            {!loadingDoc && !loadError && current && current.kind === "markdown" && (
               <>
                 <div
                   className="main__doc-bar"

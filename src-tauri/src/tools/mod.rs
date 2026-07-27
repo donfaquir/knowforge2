@@ -111,7 +111,7 @@ pub fn register_builtin_tools(
     registry.register(Arc::new(built_in::memory_ops::MemoryForgetTool::new()))?;
 
     // P4 network tools
-    registry.register(Arc::new(built_in::web_ops::WebReadPageTool::new(
+    registry.register(Arc::new(built_in::web_ops::WebFetchTool::new(
         app.cloned(),
     )))?;
     registry.register(Arc::new(built_in::web_search::WebSearchTool::new()))?;
@@ -178,7 +178,7 @@ mod mod_tests {
         check("note.create", ToolCategory::NoteWrite);
         check("thought.create", ToolCategory::NoteWrite);
 
-        check("web.read_page", ToolCategory::Web);
+        check("web.fetch", ToolCategory::Web);
         check("web.search", ToolCategory::Web);
         check("web.download", ToolCategory::Web);
         check("web.read_pdf", ToolCategory::Web);

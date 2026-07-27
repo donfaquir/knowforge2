@@ -191,77 +191,43 @@ export function ContentArea(props: ContentAreaProps) {
           rootPath={rootPath}
         />
       )}
-      {showRightColumn && leftPanelView === "files" && (
+      <AiConversationSessionProvider
+        workspaceReady={workspaceReady}
+        workspaceRoot={rootPath}
+        tauriRuntime={tauriRuntime}
+        initialDepthMode={initialDepthMode}
+      >
         <div
           className={`panel-resizer panel-resizer--right${rightResizableIsDragging ? " panel-resizer--active" : ""}`}
           onMouseDown={rightResizableHandleMouseDown}
           role="separator"
           aria-label={t("toolbar.resizeRight")}
+          style={{ display: showRightColumn && leftPanelView === "files" ? undefined : "none" }}
         />
-      )}
-      {showRightColumn && leftPanelView === "files" && (
-        <AiConversationSessionProvider
-          workspaceReady={workspaceReady}
-          workspaceRoot={rootPath}
-          tauriRuntime={tauriRuntime}
-          initialDepthMode={initialDepthMode}
-        >
-          <RightPanelShell
-            tab={rightPanelTab}
-            onViewChange={onRightPanelTabChange}
-            onAfterSelectAiTab={onAfterSelectAiTab}
-            outlineTabEnabled={editorReady}
-            linkRecTabEnabled={docState.activePath != null}
-            tauriDragExclude={tauriRuntime}
-            outlineToolbarEnd={
-              rightPanelTab === "outline" && editorReady ? (
-                <OutlineBulkToolbar
-                  outlineHasBranches={outlineFold.outlineHasBranches}
-                  allOutlineBranchesExpanded={outlineFold.allOutlineBranchesExpanded}
-                  onToggleBulk={outlineFold.toggleAllOutlineBranchesBulk}
-                />
-              ) : rightPanelTab === "ai" ? (
-                <AiConversationToolbar />
-              ) : null
-            }
-            outlinePanel={
-              <>
-                <EditorThoughtsPanel
-                  activeRelPath={docState.activePath}
-                  outlinePanelActive={rightPanelOpen && rightPanelTab === "outline"}
-                  savedMarkdownSnapshot={
-                    docState.activePath &&
-                    current &&
-                    !current.loading &&
-                    !current.loadError
-                      ? current.savedContent
-                      : undefined
-                  }
-                  editorContentInjectEpoch={
-                    docState.activePath
-                      ? (current?.contentInjectEpoch ?? 0)
-                      : 0
-                  }
-                  workspaceReady={workspaceReady}
-                  tauriRuntime={tauriRuntime}
-                  onOpenNote={(relPath) => {
-                    void onOpenCoachMarkdownPath(relPath);
-                  }}
-                />
-                <OutlinePanel
-                  fold={outlineFold}
-                  onNavigate={navigateToHeading}
-                  characterCount={outlineState.characterCount}
-                  tauriDragRegion={tauriRuntime}
-                />
-              </>
-            }
-            aiPanel={<AiConversationPanel />}
-            linkRecPanel={
-              <LinkRecommendationPanel
-                workspaceRoot={rootPath}
+        <RightPanelShell
+          tab={rightPanelTab}
+          onViewChange={onRightPanelTabChange}
+          onAfterSelectAiTab={onAfterSelectAiTab}
+          outlineTabEnabled={editorReady}
+          linkRecTabEnabled={docState.activePath != null}
+          tauriDragExclude={tauriRuntime}
+          hidden={!(showRightColumn && leftPanelView === "files")}
+          outlineToolbarEnd={
+            rightPanelTab === "outline" && editorReady ? (
+              <OutlineBulkToolbar
+                outlineHasBranches={outlineFold.outlineHasBranches}
+                allOutlineBranchesExpanded={outlineFold.allOutlineBranchesExpanded}
+                onToggleBulk={outlineFold.toggleAllOutlineBranchesBulk}
+              />
+            ) : rightPanelTab === "ai" ? (
+              <AiConversationToolbar />
+            ) : null
+          }
+          outlinePanel={
+            <>
+              <EditorThoughtsPanel
                 activeRelPath={docState.activePath}
-                panelActive={rightPanelOpen && rightPanelTab === "linkRec"}
+                outlinePanelActive={rightPanelOpen && rightPanelTab === "outline"}
                 savedMarkdownSnapshot={
                   docState.activePath &&
                   current &&
@@ -271,17 +237,49 @@ export function ContentArea(props: ContentAreaProps) {
                     : undefined
                 }
                 editorContentInjectEpoch={
-                  docState.activePath ? (current?.contentInjectEpoch ?? 0) : 0
+                  docState.activePath
+                    ? (current?.contentInjectEpoch ?? 0)
+                    : 0
                 }
                 workspaceReady={workspaceReady}
                 tauriRuntime={tauriRuntime}
-                crepeApiRef={crepeEditorApiRef}
+                onOpenNote={(relPath) => {
+                  void onOpenCoachMarkdownPath(relPath);
+                }}
               />
-            }
+              <OutlinePanel
+                fold={outlineFold}
+                onNavigate={navigateToHeading}
+                characterCount={outlineState.characterCount}
+                tauriDragRegion={tauriRuntime}
+              />
+            </>
+          }
+          aiPanel={<AiConversationPanel />}
+          linkRecPanel={
+            <LinkRecommendationPanel
+              workspaceRoot={rootPath}
+              activeRelPath={docState.activePath}
+              panelActive={rightPanelOpen && rightPanelTab === "linkRec"}
+              savedMarkdownSnapshot={
+                docState.activePath &&
+                current &&
+                !current.loading &&
+                !current.loadError
+                  ? current.savedContent
+                  : undefined
+              }
+              editorContentInjectEpoch={
+                docState.activePath ? (current?.contentInjectEpoch ?? 0) : 0
+              }
+              workspaceReady={workspaceReady}
+              tauriRuntime={tauriRuntime}
+              crepeApiRef={crepeEditorApiRef}
+            />
+          }
 
-          />
-        </AiConversationSessionProvider>
-      )}
+        />
+      </AiConversationSessionProvider>
     </div>
   );
 }

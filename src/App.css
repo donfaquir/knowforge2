@@ -4160,3 +4160,78 @@ html:lang(zh-Hans) .settings-lang-toggle .app-modal__btn {
     background: #60a5fa;
   }
 }
+
+/* ─── Image Preview ─── */
+.image-preview {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+  background: var(--bg-secondary, #f5f5f5);
+  user-select: none;
+}
+
+.image-preview__canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  transition: none;
+}
+
+.image-preview__img {
+  max-width: 100%;
+  max-height: calc(100vh - 120px);
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.image-preview__info {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.image-preview__filename {
+  font-weight: 500;
+}
+
+.image-preview__dimensions,
+.image-preview__scale {
+  opacity: 0.8;
+}
+
+/* ─── PDF Preview ─── */
+.pdf-preview {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pdf-preview__embed {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .image-preview {
+    background: var(--bg-secondary, #1e1e1e);
+  }
+}

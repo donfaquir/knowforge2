@@ -44,6 +44,7 @@ import { useResizable } from "./hooks/useResizable";
 import { useRightPanelMaxWidthPx } from "./hooks/useRightPanelMaxWidth";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { flattenMarkdownTreeForWikiSuggest } from "./utils/flattenMarkdownTreeForWikiSuggest";
+import { isMarkdownRelPath } from "./utils/syncMarkdownHeadingOnRename";
 import { useReviewDueTabBadge } from "./hooks/useReviewDueTabBadge";
 import { useWorkspaceFileCommands } from "./hooks/useWorkspaceFileCommands";
 import { getMarkdownBodyForEditor, setMarkdownKfPrivate } from "./utils/kfPrivateFrontmatterEdit";
@@ -222,6 +223,11 @@ function App() {
     onWorkspaceOpenFailed,
   });
 
+  // Sync workspace root path into docState for asset protocol URL resolution
+  useEffect(() => {
+    docState.setRootPath(rootPath ?? null);
+  }, [rootPath, docState.setRootPath]);
+
   const kfPrivatePathsFromTree = useMemo(() => collectKfPrivateRelPaths(tree), [tree]);
   const wikiSuggestFiles = useMemo(() => flattenMarkdownTreeForWikiSuggest(tree), [tree]);
 
@@ -377,6 +383,34 @@ function App() {
     // 故意为空：订阅生命周期与挂载一致；处理器经 externalDiskHandlerRef 保持最新
   }, []);
 
+  // Directory-level watcher: refresh file tree when external tools create/delete files
+  useEffect(() => {
+    if (!isTauri()) {
+      return;
+    }
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listen("workspace-tree-changed", () => {
+      if (treeRefreshDebounceRef.current != null) {
+        window.clearTimeout(treeRefreshDebounceRef.current);
+      }
+      treeRefreshDebounceRef.current = window.setTimeout(() => {
+        treeRefreshDebounceRef.current = null;
+        void refreshTreeRef.current();
+      }, 400);
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
   const activeMarkdownBodyForEditor = useMemo(
     () =>
       docState.activeSession?.content != null
@@ -404,7 +438,7 @@ function App() {
       void invoke("sync_open_markdown_watchers", { relPaths: [] }).catch(() => {});
       return;
     }
-    void invoke("sync_open_markdown_watchers", { relPaths: docState.tabPaths }).catch(() => {});
+    void invoke("sync_open_markdown_watchers", { relPaths: docState.tabPaths.filter(isMarkdownRelPath) }).catch(() => {});
   }, [workspaceReady, docState.tabPaths]);
 
 

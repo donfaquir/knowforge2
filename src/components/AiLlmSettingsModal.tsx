@@ -396,6 +396,8 @@ export function AiLlmSettingsModal({
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [versionLoading, setVersionLoading] = useState(false);
   const [versionError, setVersionError] = useState<string | null>(null);
+  const [attachmentsFolder, setAttachmentsFolder] = useState("attachments");
+  const [attachmentsSaved, setAttachmentsSaved] = useState(false);
 
   const savedAiFormRef = useRef<FormState | null>(null);
 
@@ -423,6 +425,7 @@ export function AiLlmSettingsModal({
       setForm(next);
       savedAiFormRef.current = next;
       setSelectedProviderId(cfg.ai.activeProviderId);
+      setAttachmentsFolder(cfg.editor?.attachmentsFolder ?? "attachments");
     } catch (e) {
       if (!disposedRef.current) {
         setLoadError(e instanceof Error ? e.message : String(e));
@@ -980,6 +983,39 @@ export function AiLlmSettingsModal({
                         </dd>
                       </div>
                     </dl>
+                    <fieldset className="ai-settings__fieldset" disabled={!tauriRuntime || !workspaceReady}>
+                      <legend className="ai-settings__legend">{t("settings.editorSection")}</legend>
+                      <label className="ai-settings__label">
+                        <span className="ai-settings__label-text">{t("settings.attachmentsFolder")}</span>
+                        <input
+                          type="text"
+                          className="ai-settings__input"
+                          value={attachmentsFolder}
+                          onChange={(e) => {
+                            setAttachmentsFolder(e.target.value);
+                            setAttachmentsSaved(false);
+                          }}
+                          onBlur={async () => {
+                            const trimmed = attachmentsFolder.trim();
+                            if (!trimmed) return;
+                            try {
+                              await invoke("save_vault_config_patch", {
+                                patch: { editor: { attachmentsFolder: trimmed } },
+                              });
+                              setAttachmentsSaved(true);
+                              dispatchVaultConfigUpdated();
+                            } catch (e) {
+                              console.error("Failed to save attachments folder:", e);
+                            }
+                          }}
+                          placeholder="attachments"
+                        />
+                        {attachmentsSaved ? (
+                          <span className="ai-settings__hint ai-settings__hint--success">{t("settings.saved")}</span>
+                        ) : null}
+                      </label>
+                      <p className="ai-settings__hint">{t("settings.attachmentsFolderHint")}</p>
+                    </fieldset>
                   </div>
                 ) : activeSection === "ai" ? (
                   <div className="settings-modal__ai">

@@ -239,9 +239,7 @@
   position: relative;
 }
 
-/* 空块/少行时也给足高度，避免工具条与首行挤在一起 */
 .editor-scroll .milkdown .milkdown-code-block .cm-editor {
-  min-height: 10rem;
   border-radius: 6px;
   /* 与外层一致保持 visible，避免语言面板落在 editor 子树时被裁切 */
   overflow: visible;
