@@ -9,9 +9,14 @@ use crate::tools::types::{
     ToolMetrics, ToolResult,
 };
 
-const MAX_RESPONSE_BYTES: u64 = 2 * 1024 * 1024; // 2 MB
-const DEFAULT_MAX_CHARS: u32 = 4000;
-const USER_AGENT: &str = "KnowForge/0.6.1";
+const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024; // 5 MB (full mode needs more room)
+const DEFAULT_MAX_CHARS_ARTICLE: usize = 20000;
+const DEFAULT_TIMEOUT_SECS: u64 = 30;
+const MAX_TIMEOUT_SECS: u64 = 120;
+
+const CHROME_USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+const HONEST_USER_AGENT: &str = "KnowForge/0.7";
 
 // ─── SSRF protection ──────────────────────────────────────────────────────────
 
@@ -86,6 +91,165 @@ fn floor_char_boundary(s: &str, index: usize) -> usize {
     i
 }
 
+// ─── HTML to plain text ──────────────────────────────────────────────────────
+
+/// Strip HTML tags, keeping only text content with paragraph structure.
+/// Removes script, style, and noscript elements entirely.
+fn html_to_text(html: &str) -> String {
+    use std::fmt::Write;
+
+    let mut output = String::with_capacity(html.len() / 3);
+    let mut in_skip_element = 0u32; // nesting depth inside script/style/noscript
+    let mut i = 0;
+    let bytes = html.as_bytes();
+    let len = bytes.len();
+
+    while i < len {
+        if bytes[i] == b'<' {
+            // Find tag end
+            let tag_start = i;
+            i += 1;
+            let is_closing = i < len && bytes[i] == b'/';
+            if is_closing {
+                i += 1;
+            }
+
+            // Extract tag name
+            let name_start = i;
+            while i < len && bytes[i] != b'>' && bytes[i] != b' ' && bytes[i] != b'/' {
+                i += 1;
+            }
+            let tag_name = &html[name_start..i];
+            let tag_lower = tag_name.to_ascii_lowercase();
+
+            // Skip to end of tag
+            while i < len && bytes[i] != b'>' {
+                i += 1;
+            }
+            if i < len {
+                i += 1; // skip '>'
+            }
+
+            let is_skip_tag =
+                tag_lower == "script" || tag_lower == "style" || tag_lower == "noscript";
+
+            if is_skip_tag {
+                if is_closing {
+                    in_skip_element = in_skip_element.saturating_sub(1);
+                } else {
+                    // Check if self-closing (e.g. <script />)
+                    let tag_content = &html[tag_start..i];
+                    if !tag_content.ends_with("/>") {
+                        in_skip_element += 1;
+                    }
+                }
+                continue;
+            }
+
+            if in_skip_element > 0 {
+                continue;
+            }
+
+            // Block-level elements insert paragraph breaks
+            let is_block = matches!(
+                tag_lower.as_str(),
+                "p" | "div"
+                    | "br"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "li"
+                    | "tr"
+                    | "blockquote"
+                    | "pre"
+                    | "hr"
+                    | "section"
+                    | "article"
+                    | "header"
+                    | "footer"
+                    | "nav"
+                    | "main"
+                    | "aside"
+                    | "figure"
+                    | "figcaption"
+                    | "details"
+                    | "summary"
+                    | "dt"
+                    | "dd"
+            );
+
+            if is_block && !output.ends_with('\n') {
+                let _ = write!(output, "\n");
+            }
+        } else if in_skip_element == 0 {
+            // Regular text content
+            let text_start = i;
+            while i < len && bytes[i] != b'<' {
+                i += 1;
+            }
+            let chunk = &html[text_start..i];
+            // Decode basic HTML entities
+            let decoded = chunk
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&nbsp;", " ");
+            output.push_str(&decoded);
+        } else {
+            i += 1;
+        }
+    }
+
+    collapse_blank_lines(output.trim().to_string().as_str())
+}
+
+/// Remove script and style elements from HTML, return cleaned HTML.
+fn clean_html(html: &str) -> String {
+    let mut result = String::with_capacity(html.len());
+    let mut i = 0;
+    let lower = html.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let len = bytes.len();
+
+    while i < len {
+        // Look for <script or <style opening tags
+        if i + 7 < len && bytes[i] == b'<' {
+            let rest = &lower[i..];
+            let skip_tag = if rest.starts_with("<script") && (bytes[i + 7] == b' ' || bytes[i + 7] == b'>') {
+                Some("</script>")
+            } else if rest.starts_with("<style") && (bytes[i + 6] == b' ' || bytes[i + 6] == b'>') {
+                Some("</style>")
+            } else if rest.starts_with("<noscript") && (bytes[i + 9] == b' ' || bytes[i + 9] == b'>') {
+                Some("</noscript>")
+            } else {
+                None
+            };
+
+            if let Some(end_tag) = skip_tag {
+                // Skip everything until the closing tag
+                if let Some(end_pos) = lower[i..].find(end_tag) {
+                    i += end_pos + end_tag.len();
+                    continue;
+                } else {
+                    // No closing tag found — skip to end
+                    break;
+                }
+            }
+        }
+
+        // Copy character from original HTML (preserving case)
+        result.push(html.as_bytes()[i] as char);
+        i += 1;
+    }
+
+    result
+}
+
 // ─── SPA template detection ──────────────────────────────────────────────────
 
 const TEMPLATE_MARKERS: &[&str] = &[
@@ -114,36 +278,67 @@ fn looks_like_js_template(body: &str, extracted_text: &str) -> bool {
     false
 }
 
+// ─── Cloudflare detection ────────────────────────────────────────────────────
+
+fn is_cloudflare_challenge(response: &reqwest::Response) -> bool {
+    if response.status() != reqwest::StatusCode::FORBIDDEN {
+        return false;
+    }
+    // Check for cf-mitigated header
+    response
+        .headers()
+        .get("cf-mitigated")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.contains("challenge"))
+        .unwrap_or(false)
+}
+
 // ─── Tool implementation ──────────────────────────────────────────────────────
 
-pub struct WebReadPageTool {
+pub struct WebFetchTool {
     manifest: ToolManifest,
     app: Option<tauri::AppHandle>,
 }
 
-impl WebReadPageTool {
+impl WebFetchTool {
     pub fn new(app: Option<tauri::AppHandle>) -> Self {
         Self {
             app,
             manifest: ToolManifest {
-                name: "web.read_page".to_string(),
-                version: "1.0.0".to_string(),
+                name: "web.fetch".to_string(),
+                version: "2.0.0".to_string(),
                 protocol_version: "1.0".to_string(),
-                description: "Fetch a specific URL and extract its article content as Markdown. Use this whenever the user provides a URL to read"
+                description: "Fetch a URL and return its content. Supports article extraction (default, removes nav/ads/footer) or full-page mode for complete content without truncation. Use this whenever the user provides a URL to read."
                     .to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "url": {
                             "type": "string",
-                            "description": "Target URL to fetch and extract content from"
+                            "description": "Target URL to fetch"
+                        },
+                        "mode": {
+                            "type": "string",
+                            "enum": ["article", "full"],
+                            "description": "article: extract main content with optional truncation (default); full: return complete page content without truncation",
+                            "default": "article"
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": ["markdown", "text", "html"],
+                            "description": "Output format (default: markdown)",
+                            "default": "markdown"
                         },
                         "max_chars": {
                             "type": "integer",
-                            "description": "Maximum characters to return from extracted content",
-                            "default": DEFAULT_MAX_CHARS,
-                            "minimum": 500,
-                            "maximum": 20000
+                            "description": "Max characters to return in article mode (ignored in full mode, runtime capped at 50000)",
+                            "minimum": 500
+                        },
+                        "timeout": {
+                            "type": "integer",
+                            "description": "Request timeout in seconds (default 30, max 120)",
+                            "minimum": 5,
+                            "maximum": 120
                         }
                     },
                     "required": ["url"],
@@ -156,7 +351,7 @@ impl WebReadPageTool {
                 requires_workspace: false,
                 default_approval: ApprovalPolicy::Auto,
                 examples: vec![],
-                tags: vec!["web".to_string(), "read".to_string()],
+                tags: vec!["web".to_string(), "fetch".to_string(), "read".to_string()],
                 deprecated: None,
             },
         }
@@ -164,7 +359,7 @@ impl WebReadPageTool {
 }
 
 #[async_trait]
-impl Tool for WebReadPageTool {
+impl Tool for WebFetchTool {
     fn manifest(&self) -> &ToolManifest {
         &self.manifest
     }
@@ -191,11 +386,28 @@ impl Tool for WebReadPageTool {
             }
         };
 
+        let mode = input
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("article");
+        let is_full_mode = mode == "full";
+
+        let format = input
+            .get("format")
+            .and_then(|v| v.as_str())
+            .unwrap_or("markdown");
+
         let max_chars = input
             .get("max_chars")
             .and_then(|v| v.as_u64())
-            .map(|v| v.clamp(500, 20000) as usize)
-            .unwrap_or(DEFAULT_MAX_CHARS as usize);
+            .map(|v| v.clamp(500, 50000) as usize)
+            .unwrap_or(DEFAULT_MAX_CHARS_ARTICLE);
+
+        let timeout_secs = input
+            .get("timeout")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.clamp(5, MAX_TIMEOUT_SECS))
+            .unwrap_or(DEFAULT_TIMEOUT_SECS);
 
         // ── Validate URL ───────────────────────────────────────────────
         let parsed_url = match url::Url::parse(&url_str) {
@@ -223,14 +435,17 @@ impl Tool for WebReadPageTool {
             };
         }
 
-        // ── HTTP request ───────────────────────────────────────────────
-        let client = match reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .timeout(Duration::from_secs(10))
-            .connect_timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .build()
-        {
+        // ── HTTP request with Chrome UA ────────────────────────────────
+        let build_client = |ua: &str, timeout: u64| {
+            reqwest::Client::builder()
+                .user_agent(ua)
+                .timeout(Duration::from_secs(timeout))
+                .connect_timeout(Duration::from_secs(10))
+                .redirect(reqwest::redirect::Policy::limited(10))
+                .build()
+        };
+
+        let client = match build_client(CHROME_USER_AGENT, timeout_secs) {
             Ok(c) => c,
             Err(e) => {
                 return ToolResult::Err {
@@ -252,7 +467,7 @@ impl Tool for WebReadPageTool {
                         error: ToolError {
                             code: ToolErrorCode::Timeout,
                             message: format!(
-                                "Request timed out after 10s — the page may be unreachable: {e}"
+                                "Request timed out after {timeout_secs}s: {e}"
                             ),
                             retryable: false,
                             cause: None,
@@ -262,12 +477,46 @@ impl Tool for WebReadPageTool {
                 return ToolResult::Err {
                     error: ToolError {
                         code: ToolErrorCode::NetworkDenied,
-                        message: format!("Network error (will not retry): {e}"),
+                        message: format!("Network error: {e}"),
                         retryable: false,
                         cause: None,
                     },
                 };
             }
+        };
+
+        // ── Cloudflare challenge retry ─────────────────────────────────
+        let response = if is_cloudflare_challenge(&response) {
+            // Retry with honest UA — some CF configs allow known bots
+            let honest_client = match build_client(HONEST_USER_AGENT, timeout_secs) {
+                Ok(c) => c,
+                Err(_) => {
+                    return ToolResult::Err {
+                        error: ToolError {
+                            code: ToolErrorCode::NetworkDenied,
+                            message: "Blocked by Cloudflare challenge (403)".to_string(),
+                            retryable: false,
+                            cause: None,
+                        },
+                    };
+                }
+            };
+            match honest_client.get(parsed_url.as_str()).send().await {
+                Ok(r) => r,
+                Err(_) => {
+                    return ToolResult::Err {
+                        error: ToolError {
+                            code: ToolErrorCode::NetworkDenied,
+                            message: "Blocked by Cloudflare challenge (403), retry also failed"
+                                .to_string(),
+                            retryable: false,
+                            cause: None,
+                        },
+                    };
+                }
+            }
+        } else {
+            response
         };
 
         // ── Check status ───────────────────────────────────────────────
@@ -301,13 +550,16 @@ impl Tool for WebReadPageTool {
             .unwrap_or("")
             .to_lowercase();
 
-        if !content_type.contains("text/html") {
+        if !content_type.contains("text/html")
+            && !content_type.contains("text/plain")
+            && !content_type.contains("application/xhtml")
+        {
             return ToolResult::Err {
                 error: ToolError {
                     code: ToolErrorCode::InvalidInput,
                     message: format!(
-                        "Response is not HTML (Content-Type: {content_type}). \
-                         This tool only supports HTML pages."
+                        "Unsupported Content-Type: {content_type}. \
+                         This tool supports HTML and plain text pages."
                     ),
                     retryable: false,
                     cause: None,
@@ -322,8 +574,7 @@ impl Tool for WebReadPageTool {
                     error: ToolError {
                         code: ToolErrorCode::BudgetExceeded,
                         message: format!(
-                            "Response too large ({} bytes, max {MAX_RESPONSE_BYTES})",
-                            len
+                            "Response too large ({len} bytes, max {MAX_RESPONSE_BYTES})"
                         ),
                         retryable: false,
                         cause: None,
@@ -365,22 +616,79 @@ impl Tool for WebReadPageTool {
         let bytes_in = body.len() as u64;
         let body_for_detection = body.clone();
 
-        // ── Extract content + convert to markdown ─────────────────────
-        // legible (Readability algorithm) extracts article content in one pass,
-        // then htmd converts the clean HTML to markdown.
-        let extract_url = url_str.clone();
-        let convert_fut = tokio::task::spawn_blocking(move || {
-            let (title, content_html) = match legible::parse(&body, Some(&extract_url), None) {
-                Ok(article) => (article.title, article.content),
-                Err(_) => (String::new(), body),
-            };
-            let md = htmd::convert(&content_html).unwrap_or_default();
-            let md = collapse_blank_lines(&md);
-            (title, md)
-        });
+        // ── Content extraction ─────────────────────────────────────────
+        let mut warnings = vec![];
+        let (title, content) = if is_full_mode {
+            // Full mode: convert entire page without Readability extraction
+            let body_clone = body.clone();
+            let format_owned = format.to_string();
+            let url_for_extract = url_str.clone();
 
-        let (mut title, mut markdown) =
-            match tokio::time::timeout(Duration::from_secs(5), convert_fut).await {
+            let convert_fut = tokio::task::spawn_blocking(move || {
+                // Try to get the title from HTML
+                let title = legible::parse(&body_clone, Some(&url_for_extract), None)
+                    .map(|a| a.title)
+                    .unwrap_or_default();
+
+                let content = match format_owned.as_str() {
+                    "text" => html_to_text(&body_clone),
+                    "html" => clean_html(&body_clone),
+                    _ => {
+                        // markdown: convert full HTML to markdown
+                        let cleaned = clean_html(&body_clone);
+                        let md = htmd::convert(&cleaned).unwrap_or_default();
+                        collapse_blank_lines(&md)
+                    }
+                };
+                (title, content)
+            });
+
+            match tokio::time::timeout(Duration::from_secs(15), convert_fut).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => {
+                    return ToolResult::Err {
+                        error: ToolError {
+                            code: ToolErrorCode::Internal,
+                            message: "Content conversion panicked".to_string(),
+                            retryable: false,
+                            cause: None,
+                        },
+                    };
+                }
+                Err(_) => {
+                    return ToolResult::Err {
+                        error: ToolError {
+                            code: ToolErrorCode::Timeout,
+                            message: "Content conversion timed out (page too complex)".to_string(),
+                            retryable: false,
+                            cause: None,
+                        },
+                    };
+                }
+            }
+        } else {
+            // Article mode: use Readability for main content extraction
+            let body_clone = body.clone();
+            let extract_url = url_str.clone();
+            let format_owned = format.to_string();
+
+            let convert_fut = tokio::task::spawn_blocking(move || {
+                let (title, content_html) = match legible::parse(&body_clone, Some(&extract_url), None) {
+                    Ok(article) => (article.title, article.content),
+                    Err(_) => (String::new(), body_clone),
+                };
+                let content = match format_owned.as_str() {
+                    "text" => html_to_text(&content_html),
+                    "html" => content_html,
+                    _ => {
+                        let md = htmd::convert(&content_html).unwrap_or_default();
+                        collapse_blank_lines(&md)
+                    }
+                };
+                (title, content)
+            });
+
+            match tokio::time::timeout(Duration::from_secs(10), convert_fut).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => {
                     return ToolResult::Err {
@@ -396,19 +704,18 @@ impl Tool for WebReadPageTool {
                     return ToolResult::Err {
                         error: ToolError {
                             code: ToolErrorCode::Timeout,
-                            message:
-                                "Content extraction timed out (page too complex)".to_string(),
+                            message: "Content extraction timed out (page too complex)".to_string(),
                             retryable: false,
                             cause: None,
                         },
                     };
                 }
-            };
+            }
+        };
 
         // ── WebView fallback for JS-rendered pages ────────────────────
-        let mut warnings = vec![];
-        if let Some(app) = &self.app {
-            if looks_like_js_template(&body_for_detection, &markdown) {
+        let (title, content) = if let Some(app) = &self.app {
+            if looks_like_js_template(&body_for_detection, &content) {
                 let render_url = url_str.clone();
                 match super::webview_renderer::render_page(
                     app,
@@ -419,21 +726,45 @@ impl Tool for WebReadPageTool {
                 {
                     Ok((rendered_html, rendered_title)) => {
                         let re_url = url_str.clone();
+                        let is_full = is_full_mode;
+                        let fmt = format.to_string();
                         let re_result = tokio::task::spawn_blocking(move || {
-                            let (t, c) =
-                                match legible::parse(&rendered_html, Some(&re_url), None) {
-                                    Ok(article) => (article.title, article.content),
-                                    Err(_) => (rendered_title, rendered_html),
+                            if is_full {
+                                let c = match fmt.as_str() {
+                                    "text" => html_to_text(&rendered_html),
+                                    "html" => clean_html(&rendered_html),
+                                    _ => {
+                                        let cleaned = clean_html(&rendered_html);
+                                        let md = htmd::convert(&cleaned).unwrap_or_default();
+                                        collapse_blank_lines(&md)
+                                    }
                                 };
-                            let md = htmd::convert(&c).unwrap_or_default();
-                            (t, collapse_blank_lines(&md))
+                                (rendered_title, c)
+                            } else {
+                                let (t, c) =
+                                    match legible::parse(&rendered_html, Some(&re_url), None) {
+                                        Ok(article) => (article.title, article.content),
+                                        Err(_) => (rendered_title, rendered_html),
+                                    };
+                                let c = match fmt.as_str() {
+                                    "text" => html_to_text(&c),
+                                    "html" => c,
+                                    _ => {
+                                        let md = htmd::convert(&c).unwrap_or_default();
+                                        collapse_blank_lines(&md)
+                                    }
+                                };
+                                (t, c)
+                            }
                         })
                         .await;
-                        if let Ok((new_title, new_md)) = re_result {
-                            if new_md.trim().len() > markdown.trim().len() {
-                                title = new_title;
-                                markdown = new_md;
+                        match re_result {
+                            Ok((new_title, new_content))
+                                if new_content.trim().len() > content.trim().len() =>
+                            {
+                                (new_title, new_content)
                             }
+                            _ => (title, content),
                         }
                     }
                     Err(e) => {
@@ -443,13 +774,23 @@ impl Tool for WebReadPageTool {
                                 "JS rendering fallback failed: {e}; returning static content"
                             ),
                         });
+                        (title, content)
                     }
                 }
+            } else {
+                (title, content)
             }
-        }
+        } else {
+            (title, content)
+        };
 
-        let content_length = markdown.len();
-        let (content, truncated) = truncate_at_paragraph(&markdown, max_chars);
+        // ── Truncation (article mode only) ────────────────────────────
+        let content_length = content.len();
+        let (content, truncated) = if is_full_mode {
+            (content, false)
+        } else {
+            truncate_at_paragraph(&content, max_chars)
+        };
 
         let bytes_out = content.len() as u64;
         let duration_ms = start.elapsed().as_millis() as u64;
@@ -460,7 +801,9 @@ impl Tool for WebReadPageTool {
                 "title": title,
                 "content": content,
                 "content_length": content_length,
-                "truncated": truncated
+                "truncated": truncated,
+                "mode": mode,
+                "format": format
             }),
             redacted_count: 0,
             warnings,
@@ -737,13 +1080,58 @@ mod tests {
         assert!(!looks_like_js_template(body, ""));
     }
 
+    // ── HTML to text ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_html_to_text_basic() {
+        let html = "<p>Hello <b>world</b></p><p>Second paragraph</p>";
+        let text = html_to_text(html);
+        assert!(text.contains("Hello world"));
+        assert!(text.contains("Second paragraph"));
+    }
+
+    #[test]
+    fn test_html_to_text_strips_scripts() {
+        let html = "<p>Before</p><script>alert('x')</script><p>After</p>";
+        let text = html_to_text(html);
+        assert!(text.contains("Before"));
+        assert!(text.contains("After"));
+        assert!(!text.contains("alert"));
+    }
+
+    #[test]
+    fn test_html_to_text_decodes_entities() {
+        let html = "<p>a &amp; b &lt; c &gt; d</p>";
+        let text = html_to_text(html);
+        assert!(text.contains("a & b < c > d"));
+    }
+
+    // ── Clean HTML ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_clean_html_removes_scripts() {
+        let html = "<html><body><p>Keep</p><script>remove()</script><p>Also keep</p></body></html>";
+        let result = clean_html(html);
+        assert!(result.contains("Keep"));
+        assert!(result.contains("Also keep"));
+        assert!(!result.contains("remove()"));
+    }
+
+    #[test]
+    fn test_clean_html_removes_styles() {
+        let html = "<html><head><style>.red{color:red}</style></head><body><p>Content</p></body></html>";
+        let result = clean_html(html);
+        assert!(result.contains("Content"));
+        assert!(!result.contains("color:red"));
+    }
+
     // ── Manifest ──────────────────────────────────────────────────────
 
     #[test]
     fn test_manifest_shape() {
-        let tool = WebReadPageTool::new(None);
+        let tool = WebFetchTool::new(None);
         let m = tool.manifest();
-        assert_eq!(m.name, "web.read_page");
+        assert_eq!(m.name, "web.fetch");
         assert_eq!(m.effects, vec![Effect::Network]);
         assert_eq!(m.risk, Risk::Caution);
         assert_eq!(m.default_approval, ApprovalPolicy::Auto);

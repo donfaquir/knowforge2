@@ -57,7 +57,7 @@ Phase 1 — Decompose & Search
 - If the topic is narrow, 2 angles suffice; if broad, use up to 4.
 
 Phase 2 — Deep Read
-- From all search results, select 3-6 of the most relevant and authoritative pages and call web.read_page to read each in detail.
+- From all search results, select 3-6 of the most relevant and authoritative pages and call web.fetch to read each in detail.
 - When you encounter PDF links (papers, whitepapers, technical reports), call web.read_pdf to extract the full text.
 - Prioritize: official documentation > technical blogs with benchmarks > general articles.
 
@@ -169,7 +169,7 @@ fn web_research_manifest() -> SkillManifest {
         system_prompt_template: WEB_RESEARCH_PROMPT.to_string(),
         allowed_tools: vec![
             "web.search".to_string(),
-            "web.read_page".to_string(),
+            "web.fetch".to_string(),
             "web.read_pdf".to_string(),
             "note.create".to_string(),
             "note.append".to_string(),
@@ -319,7 +319,7 @@ mod mod_tests {
         assert_eq!(m.ui_entry, SkillUiEntry::ConversationMode);
         assert!(m.system_prompt_template.contains("{{workspace_name}}"));
         assert!(m.allowed_tools.contains(&"web.search".to_string()));
-        assert!(m.allowed_tools.contains(&"web.read_page".to_string()));
+        assert!(m.allowed_tools.contains(&"web.fetch".to_string()));
         assert!(m.allowed_tools.contains(&"web.read_pdf".to_string()));
         assert!(m.allowed_tools.contains(&"note.create".to_string()));
         assert_eq!(m.max_tool_calls, 50);

@@ -750,7 +750,7 @@ mod tests {
             "note.read", "note.list", "note.write_section", "note.create", "note.append",
             "vault.search_keyword", "vault.semantic_search",
             "thought.list", "thought.create",
-            "web.search", "web.read_page", "web.download", "web.read_pdf",
+            "web.search", "web.fetch", "web.download", "web.read_pdf",
             "graph.query_topic_network", "index.status", "link.suggest_related",
             "memory.save", "memory.forget", "time.now",
             "skill.writing_coach", "skill.web_research",

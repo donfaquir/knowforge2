@@ -62,7 +62,7 @@ impl WebSearchTool {
                 name: "web.search".to_string(),
                 version: "1.0.0".to_string(),
                 protocol_version: "1.0".to_string(),
-                description: "Search the web by keyword query (NOT a URL). Use only when you need to discover pages — if the user already provided a URL, use web.read_page instead".to_string(),
+                description: "Search the web by keyword query (NOT a URL). Use only when you need to discover pages — if the user already provided a URL, use web.fetch instead".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
