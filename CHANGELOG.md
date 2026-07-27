@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.7.7] - 2026-07-27
+
+### Added
+- Workspace: auto-refresh file tree on external changes (recursive directory watcher with 500ms debounce, matching Obsidian's behavior)
+- Preview: in-app image/PDF preview using Tauri asset protocol (ImagePreview with zoom/pan, PdfPreview component)
+- File tree: show non-markdown files (images, PDFs, etc.) in sidebar
+- Editor: image attachment persistence with configurable attachment folder
+- Chat: render tool calls chronologically and improve visual hierarchy
+- Discovery: LLM-assisted candidate confirmation (Spec 11)
+
+### Changed
+- Refactor (tauri): split `lib.rs` into domain modules (`workspace_init`, `workspace_files`, `workspace_watchers`, `thought_commands`, `discovery_commands`), reducing it from 2528 to 528 lines (under the 800-line threshold)
+- macOS: increase spacing between traffic lights and sidebar toggle
+
+### Fixed
+- Editor: remove excessive `min-height` (10rem) on code blocks in markdown editor that caused large blank areas for single-line snippets
+- AI: preserve conversation state across sidebar view switches (keep `AiConversationSessionProvider` and `RightPanelShell` mounted with `display:none` so streaming listeners and message state survive navigation)
+- Chat: open links in system browser instead of crashing the webview
+- macOS: re-center traffic lights in toolbar (y: 15 → 18)
+
 ## [0.7.6] - 2026-07-15
 
 ### Added
